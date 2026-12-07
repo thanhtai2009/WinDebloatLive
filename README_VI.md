@@ -25,14 +25,17 @@ WinDebloat Live gỡ các ứng dụng cài sẵn và tắt quảng cáo, gợi 
 máy Windows 10 hoặc Windows 11 đang chạy. Công cụ đi kèm WinDebloat Tool (vốn áp dụng các quy tắc này vào bộ cài)
 và dùng chung danh sách ứng dụng và tinh chỉnh. Chế độ **Đơn giản** dọn dẹp máy bằng một nút bấm theo mặc định an
 toàn; chế độ **Nâng cao** cho phép chọn từng ứng dụng, từng thiết lập và xem trước chính xác các thay đổi. Giao
-diện theo chế độ sáng/tối của Windows, hiển thị sắc nét trên màn hình DPI cao, có tiếng Việt (mặc định) và tiếng Anh,
-tiếng Trung và tiếng Khmer.
+diện theo chế độ sáng/tối của Windows, hiển thị sắc nét trên màn hình DPI cao, có tiếng Việt (mặc định), tiếng Anh,
+tiếng Trung giản thể và tiếng Khmer.
 
 ## Điểm nổi bật
 - Gỡ ứng dụng cài sẵn cho mọi người dùng (kể cả tài khoản tạo sau) hoặc chỉ cho người dùng đang đăng nhập.
 - Tinh chỉnh registry cho máy, cho người dùng đang đăng nhập và tuỳ chọn cho hồ sơ Default của tài khoản mới.
 - Chỉ hiển thị quy tắc phù hợp với phiên bản và build đang chạy; quy tắc chỉ dành cho bộ cài được bỏ qua kèm lý do.
 - Xem trước mọi thay đổi trước khi áp dụng, ghi log chi tiết và hỏi khởi động lại khi hoàn tất.
+- Lưu và tải hồ sơ JSON gọn nhẹ, kèm báo cáo sau mỗi lần chạy.
+- Tìm trong lịch sử sao lưu, xem từng thay đổi và chọn mục để hoàn tác.
+- Kiểm tra bản phát hành ứng dụng thủ công, tách biệt với cập nhật bộ quy tắc.
 - Danh sách quy tắc trong [`data/`](data) tự cập nhật ở chế độ nền, xác minh bằng SHA256 (có thể tắt).
 
 ## Bắt đầu nhanh

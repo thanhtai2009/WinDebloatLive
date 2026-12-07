@@ -199,6 +199,68 @@ function Invoke-WdlRulesTick {
     }
 }
 
+function Start-WdlAppUpdateCheck {
+    # Manual-only check for a new application release, independent of debloat-rule updates.
+    if ($script:AppUpdateJob) { return }
+    try {
+        $rs = [runspacefactory]::CreateRunspace(); $rs.Open()
+        $ps = [powershell]::Create(); $ps.Runspace = $rs
+        [void]$ps.AddScript(@'
+try {
+    try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072 } catch { $null = $_ }
+    $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/thanhtai2009/WinDebloatLive/releases/latest' -Headers @{ 'User-Agent' = 'WinDebloatLive' } -TimeoutSec 12 -ErrorAction Stop
+    $tag = [string]$release.tag_name
+    if ($tag -notmatch '^v?(\d{1,9}\.\d{1,9}\.\d{1,9})$') { throw 'GitHub returned an invalid release version.' }
+    @{ Status = 'OK'; Version = $matches[1]; Tag = $tag }
+} catch { @{ Status = 'Failed'; Error = $_.Exception.Message } }
+'@)
+        $script:AppUpdateJob = @{ PS = $ps; RS = $rs; Handle = $ps.BeginInvoke(); Clock = [Diagnostics.Stopwatch]::StartNew() }
+        $script:ui.btnAppUpdate.Enabled = $false
+        $script:ui.lblStatus.Text = T 'status.appUpdateChecking'
+    } catch {
+        Write-WdlLog -Level WARN -En "App update check did not start: $($_.Exception.Message)"
+        Show-WdlMsg (T 'appUpdate.failed' $_.Exception.Message) 'Warning' | Out-Null
+    }
+}
+
+function Invoke-WdlAppUpdateTick {
+    $j = $script:AppUpdateJob
+    if (-not $j) { return }
+    $r = $null
+    if (-not $j.Handle.IsCompleted) {
+        if ($j.Clock.ElapsedMilliseconds -lt 15000) { return }
+        try { [void]$j.PS.BeginStop($null, $null) } catch { $null = $_ }
+        $r = @{ Status = 'Failed'; Error = 'Request timed out.' }
+    } else {
+        try { $out = @($j.PS.EndInvoke($j.Handle)); if ($out.Count) { $r = $out[$out.Count - 1] } } catch { $r = @{ Status = 'Failed'; Error = $_.Exception.Message } }
+    }
+    try { $j.PS.Dispose(); $j.RS.Close(); $j.RS.Dispose() } catch { $null = $_ }
+    $script:AppUpdateJob = $null
+    Update-WdlCommandStates
+    if (-not $r -or [string]$r.Status -ne 'OK') {
+        $err = 'No response from GitHub.'; if ($r -and $r.Error) { $err = [string]$r.Error }
+        Write-WdlLog -Level WARN -En "App update check failed: $err"
+        $script:ui.lblStatus.Text = T 'status.ready'
+        Show-WdlMsg (T 'appUpdate.failed' $err) 'Warning' | Out-Null
+        return
+    }
+    $current = ConvertTo-WdlVersion $script:WDL.Version
+    $latest = ConvertTo-WdlVersion ([string]$r.Version)
+    if (-not $current -or -not $latest) { $script:ui.lblStatus.Text = T 'status.ready'; Show-WdlMsg (T 'appUpdate.failed' 'Invalid version number.') 'Warning' | Out-Null; return }
+    if ($latest -le $current) {
+        $script:ui.lblStatus.Text = T 'status.appUpdateLatest'
+        Show-WdlMsg (T 'appUpdate.latest' $script:WDL.Version) | Out-Null
+        return
+    }
+    $script:ui.lblStatus.Text = T 'status.appUpdateAvailable' ([string]$r.Version)
+    Write-WdlLog -En "Application update available: $($r.Version) (current: $($script:WDL.Version))"
+    if ((Show-WdlMsg (T 'appUpdate.available' $script:WDL.Version ([string]$r.Version)) 'Question' 'YesNo') -eq 'Yes') {
+        # Only a strictly validated tag is inserted into this fixed GitHub release URL.
+        $tag = [string]$r.Tag
+        if ($tag -match '^v?\d{1,9}\.\d{1,9}\.\d{1,9}$') { Start-Process -FilePath ('https://github.com/thanhtai2009/WinDebloatLive/releases/tag/{0}' -f $tag) }
+    }
+}
+
 function Set-WdlBusy {
     param([bool]$Busy)
     foreach ($c in $script:BusyControls) { if ($c) { $c.Enabled = -not $Busy } }
@@ -209,6 +271,7 @@ function Set-WdlBusy {
 function Invoke-WdlTick {
     try {
         Invoke-WdlRulesTick
+        Invoke-WdlAppUpdateTick
         # the timer keeps ticking while a callback shows a modal dialog: never start a rescan from there
         if ($script:RulesReload -and -not $script:Job -and -not $script:InCallback) { $script:RulesReload = $false; Start-WdlScan }
         $q = $script:Sync.LogQueue
@@ -387,6 +450,8 @@ function Update-WdlSessionTexts {
 function Update-WdlCommandStates {
     $ok = [bool]$script:Session -and -not $script:Job
     foreach ($b in @($script:ui.btnPreview, $script:ui.btnApply, $script:ui.btnGo, $script:ui.btnSimplePreview)) { $b.Enabled = $ok }
+    foreach ($b in @($script:ui.btnProfileSave, $script:ui.btnProfileLoad)) { if ($b) { $b.Enabled = $ok } }
+    if ($script:ui.btnAppUpdate) { $script:ui.btnAppUpdate.Enabled = -not $script:Job -and -not $script:AppUpdateJob }
 }
 
 function Set-WdlMode {
@@ -439,6 +504,164 @@ function Show-WdlTextDialog {
         $d.ApplyMono()
         return ($d.ShowDialog($script:ui.form) -eq 'OK')
     } finally { $d.Dispose() }
+}
+
+function Export-WdlProfile {
+    if (-not $script:Session) { Show-WdlMsg (T 'msg.profileWait') 'Warning' | Out-Null; return }
+    $d = New-Object Windows.Forms.SaveFileDialog
+    try {
+        $d.Title = T 'dlg.profileSave'; $d.Filter = T 'dlg.profileFilter'; $d.DefaultExt = 'json'; $d.AddExtension = $true
+        $d.FileName = 'WinDebloatLive-profile.json'; $d.OverwritePrompt = $true
+        if ($d.ShowDialog($script:ui.form) -ne 'OK') { return }
+        $sel = Get-WdlGuiSelection; $opt = Get-WdlGuiOptions
+        $profile = [ordered]@{
+            schema = 'windebloat-live-profile/1'
+            appVersion = [string]$script:WDL.Version
+            savedAt = (Get-Date).ToString('yyyy-MM-ddTHH:mm:sszzz')
+            apps = @($sel.Apps)
+            tweaks = @($sel.Tweaks)
+            appScope = [string]$opt.AppScope
+            defaultUser = [bool]$opt.DefaultUser
+            restorePoint = [bool]$opt.RestorePoint
+        }
+        Write-WdlTextFile -Path $d.FileName -Text (ConvertTo-WdlJson $profile)
+        Write-WdlLog -En "Profile exported: $($d.FileName)"
+        Show-WdlMsg (T 'msg.profileSaved' $d.FileName) | Out-Null
+    } finally { $d.Dispose() }
+}
+
+function Import-WdlProfile {
+    if (-not $script:Session) { Show-WdlMsg (T 'msg.profileWait') 'Warning' | Out-Null; return }
+    $d = New-Object Windows.Forms.OpenFileDialog
+    try {
+        $d.Title = T 'dlg.profileLoad'; $d.Filter = T 'dlg.profileFilter'; $d.CheckFileExists = $true; $d.Multiselect = $false
+        if ($d.ShowDialog($script:ui.form) -ne 'OK') { return }
+        if ((Get-Item -LiteralPath $d.FileName).Length -gt 1MB) { throw (T 'msg.profileInvalid') }
+        $profile = Read-WdlJsonFile $d.FileName
+        if ($profile -isnot [Collections.IDictionary]) { throw (T 'msg.profileInvalid') }
+        if ([string](Get-WdlJsonVal $profile 'schema' '') -ne 'windebloat-live-profile/1' -or -not $profile.Contains('apps') -or -not $profile.Contains('tweaks')) { throw (T 'msg.profileInvalid') }
+        $appsIn = @(Get-WdlJsonVal $profile 'apps' @())
+        $tweaksIn = @(Get-WdlJsonVal $profile 'tweaks' @())
+        if (@($appsIn | Where-Object { $_ -isnot [string] }).Count -or @($tweaksIn | Where-Object { $_ -isnot [string] }).Count) { throw (T 'msg.profileInvalid') }
+        $scope = [string](Get-WdlJsonVal $profile 'appScope' 'AllUsers')
+        if (@('AllUsers', 'CurrentUser') -notcontains $scope) { throw (T 'msg.profileInvalid') }
+        foreach ($key in @('defaultUser', 'restorePoint')) {
+            $value = Get-WdlJsonVal $profile $key $null
+            if ($null -ne $value -and $value -isnot [bool]) { throw (T 'msg.profileInvalid') }
+        }
+        $appIds = @($appsIn | ForEach-Object { [string]$_ } | Where-Object { @($script:AppItems.Id) -contains $_ } | Select-Object -Unique)
+        $tweakIds = @($tweaksIn | ForEach-Object { [string]$_ } | Where-Object { @($script:TweakItems.Id) -contains $_ } | Select-Object -Unique)
+        # Profiles never bypass opt-in safeguards, even though checks are restored programmatically.
+        $safeApps = @()
+        foreach ($id in $appIds) {
+            $row = @($script:AppItems | Where-Object { $_.Id -eq $id })[0]
+            if ($row.OptIn -and (Show-WdlMsg (T 'msg.optIn' (Get-WdlLangText $row.Names $script:UiLang)) 'Warning' 'YesNo') -ne 'Yes') { continue }
+            $safeApps += $id
+        }
+        Set-WdlMode 'Advanced'
+        for ($i = 0; $i -lt $script:AppItems.Count; $i++) { $script:ui.clbApps.SetItemChecked($i, ($safeApps -contains $script:AppItems[$i].Id)) }
+        for ($i = 0; $i -lt $script:TweakItems.Count; $i++) { $script:ui.clbTweaks.SetItemChecked($i, ($tweakIds -contains $script:TweakItems[$i].Id)) }
+        $script:ui.rbCur.Checked = ($scope -eq 'CurrentUser'); $script:ui.rbAll.Checked = ($scope -eq 'AllUsers')
+        $v = Get-WdlJsonVal $profile 'defaultUser' $null; if ($null -ne $v) { $script:ui.chkDefaultUser.Checked = [bool]$v }
+        $v = Get-WdlJsonVal $profile 'restorePoint' $null; if ($null -ne $v) { $script:ui.chkRestore.Checked = [bool]$v }
+        # Enabling System Protection is explicit consent and must be confirmed on each PC.
+        $script:ui.chkProtect.Checked = $false
+        Write-WdlLog -En "Profile imported: $($d.FileName)"
+        Show-WdlMsg (T 'msg.profileLoaded' $safeApps.Count $tweakIds.Count) | Out-Null
+    } catch { Show-WdlError -Context 'profile import' -ErrorRecord $_ }
+    finally { $d.Dispose() }
+}
+
+function Get-WdlChangeTitle($Change) {
+    switch ([string]$Change.type) {
+        'registry' { return (T 'backup.typeRegistry' ([string]$Change.label) ([string]$Change.name)) }
+        'service' { return (T 'backup.typeService' ([string]$Change.name)) }
+        'task' { return (T 'backup.typeTask' ([string]$Change.path) ([string]$Change.name)) }
+        'feature' { return (T 'backup.typeFeature' ([string]$Change.name)) }
+        'special' { return (T 'backup.typeSpecial' (T 'backup.reservedStorage')) }
+        'app' { return (T 'backup.typeApp' ([string]$Change.package)) }
+        'provisioned' { return (T 'backup.typeProvisioned' ([string]$Change.package)) }
+        default { return [string]$Change.type }
+    }
+}
+
+function New-WdlApplyReportModel($Result) {
+    $model = New-Object 'Collections.Generic.List[object]'
+    $model.Add(@{ Kind = 'Header'; Title = (T 'report.summary'); Count = @($Result.Report).Count })
+    $model.Add(@{ Kind = 'Summary'; Title = (T 'report.counts' $Result.Done $Result.Failed $Result.Unchanged $Result.Skipped) })
+    foreach ($it in @($Result.Report)) {
+        $state = switch ([string]$it.Status) {
+            'done' { T 'report.done' }
+            'pending' { T 'report.pending' }
+            'failed' { T 'report.failed' }
+            'skipped' { T 'report.skipped' }
+            default { [string]$it.Status }
+        }
+        $what = [string]$it.What
+        if ($it.Change) { $what = Get-WdlChangeTitle $it.Change }
+        $model.Add(@{ Title = ('{0}: {1}' -f $state, $what); Body = (Get-WdlLocalText ([string]$it.Error) $script:UiLang); Sub = '' })
+    }
+    if ($Result.Cancelled) { $model.Add(@{ Kind = 'Summary'; Title = T 'report.cancelled' }) }
+    if ($Result.Reboot) { $model.Add(@{ Kind = 'Summary'; Title = T 'report.needsRestart' }) }
+    $model.Add(@{ Kind = 'Summary'; Title = (T 'report.backup' $Result.BackupPath) })
+    return ,$model.ToArray()
+}
+
+function Show-WdlBackupDetails {
+    param([string]$Path)
+    $bk = Read-WdlBackup $Path
+    $changes = @(Get-WdlJsonVal $bk 'changes' @())
+    $d = New-Object WdlUi.BackupDetailsDialog
+    $eligible = @(); $display = New-Object 'Collections.Generic.List[WdlUi.WdlItem]'
+    try {
+        $d.Text = T 'dlg.backupDetails'; $d.lblHead.Text = T 'dlg.backupDetailsTitle' (Format-WdlBackupDate ([string](Get-WdlJsonVal $bk 'created' '')))
+        $d.ApplyTheme()
+        for ($i = 0; $i -lt $changes.Count; $i++) {
+            $c = $changes[$i]
+            $what = Get-WdlChangeTitle $c
+            $canUndo = (@('done', 'pending') -contains [string]$c['status'] -and @('done', 'manual') -notcontains [string]$c['undo'])
+            $eligible += [bool]$canUndo
+            $it = New-Object WdlUi.WdlItem; $it.Title = $what; $it.Tag = $i
+            $state = [string]$c['status']; $undoState = [string]$c['undo']
+            $stateText = switch ($state) {
+                'done' { T 'report.done' }
+                'pending' { T 'report.pending' }
+                'failed' { T 'report.failed' }
+                default { $state }
+            }
+            $undoText = switch ($undoState) {
+                'done' { T 'state.restored' }
+                'manual' { T 'backup.manual' }
+                'failed' { T 'report.failed' }
+                default { if ($state -eq 'failed') { T 'backup.noUndo' } else { T 'state.active' } }
+            }
+            $it.Subtitle = T 'backup.itemState' $stateText $undoText
+            $it.Tooltip = $what; if ($c['error']) { $it.Tooltip += "`n$($c['error'])" }
+            $it.Badge = T 'state.active'; $it.Checked = [bool]$canUndo
+            if ($undoState -eq 'done') { $it.Badge = T 'state.restored' }
+            elseif ($undoState -eq 'manual') { $it.Badge = T 'backup.manual' }
+            elseif ($state -eq 'failed') { $it.Badge = T 'report.failed' }
+            if ($c['error']) { $it.Warn = $true }
+            $display.Add($it)
+        }
+        $d.list.SetItems($display.ToArray())
+        $d.btnOk.Enabled = (@($eligible | Where-Object { $_ }).Count -gt 0)
+        $onCheck = ({ param($s, $e) if (-not $eligible[$e.Index]) { $e.Cancel = $true } }).GetNewClosure()
+        $onChanged = ({ $d.btnOk.Enabled = ($d.list.CheckedIndices.Count -gt 0) }).GetNewClosure()
+        $onAll = ({ for ($i = 0; $i -lt $d.list.Count; $i++) { if ($eligible[$i]) { $d.list.SetItemChecked($i, $true) } }; $d.btnOk.Enabled = ($d.list.CheckedIndices.Count -gt 0) }).GetNewClosure()
+        $onNone = ({ for ($i = 0; $i -lt $d.list.Count; $i++) { $d.list.SetItemChecked($i, $false) }; $d.btnOk.Enabled = $false }).GetNewClosure()
+        $d.list.Add_ItemChecking($onCheck)
+        $d.list.Add_ItemCheckedChanged($onChanged)
+        $d.btnAll.Add_Click($onAll)
+        $d.btnNone.Add_Click($onNone)
+        $r = $d.ShowDialog($script:ui.form)
+        if ($r -ne 'OK') { return }
+        $indices = @($d.list.CheckedIndices | ForEach-Object { [int]$d.list.Item($_).Tag })
+    } finally { $d.Dispose() }
+    if (-not $indices.Count) { return }
+    $confirm = T 'msg.undoItemsConfirm' $indices.Count
+    if ((Show-WdlMsg $confirm 'Question' 'YesNo') -ne 'Yes') { return }
+    Start-WdlUndoJob -Path $Path -ChangeIndices $indices
 }
 
 function Start-WdlScan {
@@ -496,9 +719,9 @@ function Start-WdlApplyJob {
     $a = @{ Session = $script:Session; Plan = $script:PendingPlan; RestorePoint = $RestorePoint }
     $null = Start-WdlJob -Name 'apply' -Status (T 'status.applying') -JobArgs $a -Script '$sync.Result = Invoke-WdlApply -Session $JobArgs.Session -Plan $JobArgs.Plan -RestorePoint $JobArgs.RestorePoint' -OnDone {
         $r = $script:Sync.Result
-        $icon = 'Information'; if ($r.Failed) { $icon = 'Warning' }
-        if ($r.Cancelled) { $script:ui.lblStatus.Text = T 'status.cancelled'; Show-WdlMsg (T 'msg.appliedCancelled' $r.Done $r.Failed $r.BackupPath) 'Warning' | Out-Null }
-        else { Show-WdlMsg (T 'msg.applied' $r.Done $r.Failed $r.Unchanged $r.BackupPath) $icon | Out-Null }
+        if ($r.Cancelled) { $script:ui.lblStatus.Text = T 'status.cancelled' }
+        else { $script:ui.lblStatus.Text = T 'status.ready' }
+        Show-WdlTextDialog -Title (T 'report.title') -Text '' -Model (New-WdlApplyReportModel $r) | Out-Null
         $reboot = [bool]$r.Reboot
         Start-WdlScan
         if ($reboot -and (Show-WdlMsg (T 'msg.reboot') 'Question' 'YesNo') -eq 'Yes') { Restart-WdlComputer }
@@ -513,28 +736,51 @@ function Format-WdlBackupDate([string]$Text) {
 }
 
 function Show-WdlUndoDialog {
-    $list = @(Get-WdlBackups)
-    if ($list.Count -eq 0) { Show-WdlMsg (T 'msg.noBackups') | Out-Null; return }
+    $all = @(Get-WdlBackups)
+    if ($all.Count -eq 0) { Show-WdlMsg (T 'msg.noBackups') | Out-Null; return }
     $d = New-Object WdlUi.UndoDialog
     $sel = $null
     try {
         $d.Text = T 'dlg.undoTitle'
         $d.ApplyTheme()
-        $items = New-Object 'Collections.Generic.List[WdlUi.WdlItem]'
-        foreach ($b in $list) {
-            $it = New-Object WdlUi.WdlItem
-            $it.Title = Format-WdlBackupDate ([string]$b.Created); $it.Subtitle = '{0}: {1}' -f (T 'col.changes'), $b.Changes; $it.Tag = [string]$b.Path
-            if ($b.Restored) { $it.Badge = T 'state.restored' } else { $it.Badge = T 'state.active'; $it.Warn = $true }
-            $items.Add($it)
-        }
-        $d.list.SetItems($items.ToArray())
+        $filterAction = ({
+            $query = ([string]$d.tbSearch.Text).Trim()
+            $visible = @($all | Where-Object {
+                -not $query -or (Format-WdlBackupDate ([string]$_.Created)).IndexOf($query, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or
+                ([string]$_.Path).IndexOf($query, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or ([string]$_.Changes).IndexOf($query, [StringComparison]::OrdinalIgnoreCase) -ge 0
+            })
+            $items = New-Object 'Collections.Generic.List[WdlUi.WdlItem]'
+            foreach ($b in $visible) {
+                $it = New-Object WdlUi.WdlItem
+                $it.Title = Format-WdlBackupDate ([string]$b.Created)
+                $it.Subtitle = T 'backup.summary' ([int]$b.Changes) ([int]$b.Remaining)
+                $it.Tag = [string]$b.Path; $it.Tooltip = [string]$b.Path
+                if ([int]$b.Remaining -gt 0) { $it.Badge = T 'state.active'; $it.Warn = $true }
+                else { $it.Badge = T 'state.restored' }
+                $items.Add($it)
+            }
+            $d.list.SetItems($items.ToArray())
+        }).GetNewClosure()
+        $onSearch = ({ & $filterAction }).GetNewClosure()
+        $d.tbSearch.Add_TextChanged($onSearch)
+        & $filterAction
         $d.btnRstrui.Add_Click({ try { Start-Process -FilePath (Get-WdlSystemExe 'rstrui.exe') } catch { Show-WdlError -Context 'rstrui' -ErrorRecord $_ } })
         $r = $d.ShowDialog($script:ui.form)
         if ($r -eq 'OK') { $sel = $d.list.SelectedItem }
     } finally { $d.Dispose() }
     if (-not $sel) { return }
-    if ((Show-WdlMsg (T 'msg.undoConfirm' $sel.Title) 'Question' 'YesNo') -ne 'Yes') { return }
-    $null = Start-WdlJob -Name 'undo' -Status (T 'status.undoing') -JobArgs @{ Path = [string]$sel.Tag } -Script '$sync.Result = Invoke-WdlUndo -Path $JobArgs.Path' -OnDone {
+    Show-WdlBackupDetails -Path ([string]$sel.Tag)
+}
+
+function Start-WdlUndoJob {
+    param([string]$Path, [int[]]$ChangeIndices)
+    $jobArgs = @{ Path = $Path }
+    $command = '$sync.Result = Invoke-WdlUndo -Path $JobArgs.Path'
+    if ($PSBoundParameters.ContainsKey('ChangeIndices')) {
+        $jobArgs.ChangeIndices = $ChangeIndices
+        $command = '$sync.Result = Invoke-WdlUndo -Path $JobArgs.Path -ChangeIndices $JobArgs.ChangeIndices'
+    }
+    $null = Start-WdlJob -Name 'undo' -Status (T 'status.undoing') -JobArgs $jobArgs -Script $command -OnDone {
         $r = $script:Sync.Result
         $icon = 'Information'; if ($r.Failed) { $icon = 'Warning' }
         if ($r.Cancelled) { $script:ui.lblStatus.Text = T 'status.cancelled'; Show-WdlMsg (T 'msg.undoCancelled' $r.Restored $r.Failed) 'Warning' | Out-Null }
@@ -567,7 +813,7 @@ function Show-WdlGui {
     [Windows.Forms.Application]::add_ThreadException($script:OnThreadEx)
     $script:Sync = [hashtable]::Synchronized(@{ LogQueue = [Collections.Queue]::Synchronized((New-Object Collections.Queue)); Percent = 0; Status = ''; Cancel = $false; Cancelled = $false; Result = $null; Error = $null; UiLang = 'vi' })
     $script:WDL.Sync = $script:Sync
-    $script:Job = $null; $script:RulesJob = $null; $script:RulesReload = $false; $script:Session = $null; $script:AppItems = @(); $script:TweakItems = @()
+    $script:Job = $null; $script:RulesJob = $null; $script:AppUpdateJob = $null; $script:RulesReload = $false; $script:Session = $null; $script:AppItems = @(); $script:TweakItems = @()
     $script:Settings = Read-WdlSettings
     Set-WdlLanguage ([string]$script:Settings.Language)
     try { $script:InstalledFonts = @((New-Object Drawing.Text.InstalledFontCollection).Families | ForEach-Object { $_.Name }) } catch { $script:InstalledFonts = @() }
@@ -581,14 +827,14 @@ function Show-WdlGui {
     $ui = @{ form = $f; tip = (New-Object Windows.Forms.ToolTip) }
     foreach ($n in @('lblSys', 'lblAppsTitle', 'lblNotOffered', 'lblStatus', 'lblRules', 'statApps', 'statTweaks', 'segMode', 'cbLang', 'cbPreset',
             'btnGo', 'btnSimplePreview', 'btnAppDef', 'btnAppAll', 'btnAppNone', 'btnPresetApply', 'btnPreview', 'btnApply', 'btnUndo', 'btnRescan', 'btnCancel',
-            'btnLogs', 'btnClearLogs', 'btnBackups', 'btnRulesCheck', 'clbApps', 'clbTweaks', 'rbAll', 'rbCur', 'chkRestore', 'chkProtect', 'chkDefaultUser', 'chkRules', 'pb', 'tbLog')) { $ui[$n] = $f.$n }
+            'btnLogs', 'btnClearLogs', 'btnBackups', 'btnRulesCheck', 'btnAppUpdate', 'btnProfileSave', 'btnProfileLoad', 'clbApps', 'clbTweaks', 'rbAll', 'rbCur', 'chkRestore', 'chkProtect', 'chkDefaultUser', 'chkRules', 'pb', 'tbLog')) { $ui[$n] = $f.$n }
     $script:ui = $ui
     $ui.cbLang.SetItems([string[]]@($script:WdlLangs | ForEach-Object { $_.Name }))
     for ($i = 0; $i -lt $script:WdlLangs.Count; $i++) { if ($script:WdlLangs[$i].Code -eq $script:UiLang) { $ui.cbLang.SelectedIndex = $i } }
     $ui.cbPreset.SetItems([string[]]@((T 'preset.recommended'), (T 'preset.aggressive')))
     $ui.chkRules.Checked = ([string]$script:Settings.RulesAutoUpdate -ne '0')
     $script:BusyControls = @($ui.btnPreview, $ui.btnApply, $ui.btnGo, $ui.btnSimplePreview, $ui.btnUndo, $ui.btnRescan, $ui.clbApps, $ui.clbTweaks, $ui.btnAppDef, $ui.btnAppAll, $ui.btnAppNone,
-        $ui.btnClearLogs, $ui.btnPresetApply, $ui.cbPreset, $ui.rbAll, $ui.rbCur, $ui.chkRestore, $ui.chkProtect, $ui.chkDefaultUser, $ui.segMode)
+        $ui.btnClearLogs, $ui.btnPresetApply, $ui.btnProfileSave, $ui.btnProfileLoad, $ui.btnAppUpdate, $ui.cbPreset, $ui.rbAll, $ui.rbCur, $ui.chkRestore, $ui.chkProtect, $ui.chkDefaultUser, $ui.segMode)
 
     # ---- handlers ----
     $script:H.Go = { Start-WdlPreview -Apply }
@@ -599,6 +845,9 @@ function Show-WdlGui {
     $script:H.Cancel = { $script:Sync.Cancel = $true; Write-WdlLog -Level WARN -En 'Cancelling after the current item...' -Vi 'Đang huỷ sau mục hiện tại...' }
     $script:H.Mode = { $m = 'Advanced'; if ($script:ui.segMode.SelectedIndex -eq 0) { $m = 'Simple' }; if ($m -ne $script:ModeNow) { Set-WdlMode $m } }
     $script:H.RulesCheck = { Start-WdlRulesUpdate -Manual }
+    $script:H.AppUpdate = { Start-WdlAppUpdateCheck }
+    $script:H.ProfileSave = { Export-WdlProfile }
+    $script:H.ProfileLoad = { Import-WdlProfile }
     $script:H.Logs = { Start-Process -FilePath 'explorer.exe' -ArgumentList ('"{0}"' -f (Join-Path (Get-WdlDataDir) 'logs')) }
     $script:H.ClearLogs = {
         if ($script:Job -or $script:RulesJob) { Show-WdlMsg (T 'msg.clearLogsBusy') 'Warning' | Out-Null; return }
@@ -643,6 +892,9 @@ function Show-WdlGui {
     $ui.btnLogs.Add_Click({ Invoke-WdlHandler 'Logs' })
     $ui.btnClearLogs.Add_Click({ Invoke-WdlHandler 'ClearLogs' })
     $ui.btnRulesCheck.Add_Click({ Invoke-WdlHandler 'RulesCheck' })
+    $ui.btnAppUpdate.Add_Click({ Invoke-WdlHandler 'AppUpdate' })
+    $ui.btnProfileSave.Add_Click({ Invoke-WdlHandler 'ProfileSave' })
+    $ui.btnProfileLoad.Add_Click({ Invoke-WdlHandler 'ProfileLoad' })
     $ui.btnBackups.Add_Click({ Invoke-WdlHandler 'Backups' })
     $ui.btnAppDef.Add_Click({ Invoke-WdlHandler 'AppDef' })
     $ui.btnAppAll.Add_Click({ Invoke-WdlHandler 'AppAll' })
@@ -680,6 +932,8 @@ function Show-WdlGui {
     } finally {
         $timer.Stop()
         $j = $script:RulesJob; $script:RulesJob = $null
+        if ($j) { try { [void]$j.PS.BeginStop($null, $null); $j.RS.Dispose() } catch { $null = $_ } }
+        $j = $script:AppUpdateJob; $script:AppUpdateJob = $null
         if ($j) { try { [void]$j.PS.BeginStop($null, $null); $j.RS.Dispose() } catch { $null = $_ } }
         $f.Dispose()
         try { [Windows.Forms.Application]::remove_ThreadException($script:OnThreadEx) } catch { $null = $_ }

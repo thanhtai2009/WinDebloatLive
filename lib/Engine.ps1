@@ -122,15 +122,17 @@ function Read-WdlBackup {
 }
 
 function Get-WdlBackups {
-    <# Backups, newest first: @{ Path; Created; Changes; Restored } #>
+    <# Backups, newest first: @{ Path; Created; Changes; Remaining; Restored } #>
     param([string]$Dir = (Get-WdlBackupDir))
     $out = @()
     if (-not (Test-WdlPathText $Dir -Container)) { return $out }
     foreach ($f in @(Get-ChildItem -LiteralPath $Dir -Filter 'backup-*.json' | Sort-Object { $_.Name -replace '\.json$' } -Descending)) {
         try {
             $b = Read-WdlBackup $f.FullName
-            $n = @(@(Get-WdlJsonVal $b 'changes' @()) | Where-Object { [string]$_['status'] -ne 'failed' }).Count
-            $out += (New-WdlObj @{ Path = $f.FullName; Created = [string]$b['created']; Changes = $n; Restored = [string](Get-WdlJsonVal $b 'restored' '') })
+            $changes = @(Get-WdlJsonVal $b 'changes' @())
+            $n = @($changes | Where-Object { [string]$_['status'] -ne 'failed' }).Count
+            $remaining = @($changes | Where-Object { @('done', 'pending') -contains [string]$_['status'] -and @('done', 'manual') -notcontains [string]$_['undo'] }).Count
+            $out += (New-WdlObj @{ Path = $f.FullName; Created = [string]$b['created']; Changes = $n; Remaining = $remaining; Restored = [string](Get-WdlJsonVal $b 'restored' '') })
         } catch { Write-WdlLog -Level WARN -En "Backup $($f.Name) unreadable: $($_.Exception.Message)" -Vi 'File sao lưu bị lỗi' }
     }
     return $out
@@ -318,6 +320,22 @@ function Invoke-WdlApply {
     Set-WdlProgress 100 'Done / Xong'
     $lvl = 'OK'; if ($sum.Failed) { $lvl = 'WARN' }
     Write-WdlLog -Level $lvl -En ("Finished: {0} changed, {1} failed, {2} already in place, {3} skipped" -f $sum.Done, $sum.Failed, $sum.Unchanged, $sum.Skipped) -Vi ("Hoàn tất: {0} thay đổi, {1} lỗi, {2} đã đúng sẵn, {3} bỏ qua" -f $sum.Done, $sum.Failed, $sum.Unchanged, $sum.Skipped)
+    $report = @()
+    foreach ($c in @($bk.changes)) {
+        $what = switch ([string]$c['type']) {
+            'registry' { "{0}\{1}" -f [string]$c['label'], [string]$c['name']; break }
+            'service' { "Service: {0}" -f [string]$c['name']; break }
+            'task' { "Task: {0}{1}" -f [string]$c['path'], [string]$c['name']; break }
+            'feature' { "Feature: {0}" -f [string]$c['name']; break }
+            'special' { [string]$c['kind']; break }
+            'app' { "App: {0}" -f [string]$c['package']; break }
+            'provisioned' { "Provisioned app: {0}" -f [string]$c['package']; break }
+            default { [string]$c['type'] }
+        }
+        $report += (New-WdlObj @{ Status = [string]$c['status']; Type = [string]$c['type']; What = $what; Change = $c; Error = [string](Get-WdlJsonVal $c 'error' '') })
+    }
+    foreach ($s in @($Plan.Skipped)) { $report += (New-WdlObj @{ Status = 'skipped'; What = [string]$s.What; Error = [string]$s.Reason }) }
+    $sum.Report = $report
     return (New-WdlObj $sum)
 }
 #endregion
@@ -380,12 +398,20 @@ function Invoke-WdlUndo {
     <# Reverts the changes of one backup in reverse order. Registry values and service start types come back
        exactly; removed apps are registered again when their files are still on the PC, else listed for a
        Microsoft Store reinstall. Cancel stops after the current item. Returns @{ Restored; Failed; Manual (texts); Cancelled } #>
-    param([Parameter(Mandatory = $true)][string]$Path)
+    param([Parameter(Mandatory = $true)][string]$Path, [int[]]$ChangeIndices)
     $bk = Read-WdlBackup $Path
     $ex = Get-WdlRestoreExemptions
     $changes = @(Get-WdlJsonVal $bk 'changes' @())
-    [array]::Reverse($changes)
-    $todo = @($changes | Where-Object { @('done', 'pending') -contains [string]$_['status'] -and [string]$_['undo'] -ne 'done' })
+    $eligible = { param($c) (@('done', 'pending') -contains [string]$c['status'] -and @('done', 'manual') -notcontains [string]$c['undo']) }
+    if ($PSBoundParameters.ContainsKey('ChangeIndices')) {
+        $todo = @()
+        foreach ($ix in @($ChangeIndices | Sort-Object -Unique -Descending)) {
+            if ($ix -ge 0 -and $ix -lt $changes.Count -and (& $eligible $changes[$ix])) { $todo += $changes[$ix] }
+        }
+    } else {
+        [array]::Reverse($changes)
+        $todo = @($changes | Where-Object { & $eligible $_ })
+    }
     $sum = @{ Restored = 0; Failed = 0; Manual = @(); Cancelled = $false }
     Write-WdlLog -Level STEP -En "Undo from $Path ($($todo.Count) change(s))" -Vi "Hoàn tác từ $Path ($($todo.Count) thay đổi)"
     $needDef = @($todo | Where-Object { [string]$_['scope'] -eq 'DefaultUser' }).Count -gt 0
@@ -453,7 +479,11 @@ function Invoke-WdlUndo {
     }
     foreach ($m in @($sum.Manual | Select-Object -Unique)) { Write-WdlLog -Level WARN -En "  manual: $m" -Vi '  cần làm thủ công (cài lại từ Microsoft Store)' }
     if ($sum.Cancelled) { Write-WdlLog -Level WARN -En 'Undo cancelled: the remaining items were not restored' -Vi 'Đã huỷ hoàn tác: các mục còn lại chưa được khôi phục' }
-    elseif ($sum.Failed -eq 0) { $bk['restored'] = (Get-Date).ToString('yyyy-MM-ddTHH:mm:sszzz') }
+    elseif ($sum.Failed -eq 0) {
+        $remaining = @(@(Get-WdlJsonVal $bk 'changes' @()) | Where-Object { @('done', 'pending') -contains [string]$_['status'] -and @('done', 'manual') -notcontains [string]$_['undo'] }).Count
+        if ($remaining -eq 0) { $bk['restored'] = (Get-Date).ToString('yyyy-MM-ddTHH:mm:sszzz') }
+        else { $bk['restored'] = '' }
+    }
     Save-WdlBackup -Backup $bk -Path $Path
     Set-WdlProgress 100 'Done / Xong'
     Write-WdlLog -Level OK -En "Undo finished: $($sum.Restored) restored, $($sum.Failed) failed, $(@($sum.Manual).Count) need a manual reinstall" -Vi "Hoàn tác xong: $($sum.Restored) đã khôi phục, $($sum.Failed) lỗi, $(@($sum.Manual).Count) cần cài lại thủ công"

@@ -1524,7 +1524,7 @@ namespace WdlUi
         public Control pnlSimple, pnlAdv;
         public WdlCard cardHero, cardApps, cardTweaks, cardOptions, cardLog;
         public WdlButton btnGo, btnSimplePreview, btnAppDef, btnAppAll, btnAppNone, btnPresetApply, btnPreview, btnApply, btnUndo, btnRescan, btnCancel,
-            btnLogToggle, btnLogs, btnClearLogs, btnBackups, btnRulesCheck;
+            btnLogToggle, btnLogs, btnClearLogs, btnBackups, btnRulesCheck, btnAppUpdate, btnProfileSave, btnProfileLoad;
         public WdlList clbApps, clbTweaks;
         public WdlToggle rbAll, rbCur, chkRestore, chkProtect, chkDefaultUser, chkRules;
         public WdlProgress pb;
@@ -1626,7 +1626,8 @@ namespace WdlUi
             btnBackups = new WdlButton("@lnk.backups", ButtonKind.Text, "folder"); btnBackups.Small = true;
             lblRules = new WdlLabel("", TextStyle.Caption, ColorRole.OnSurfaceVariant); lblRules.IconName = "shield-check"; lblRules.Margin = L.M(12, 12, 0, 0);
             btnRulesCheck = new WdlButton("@btn.rulesCheck", ButtonKind.Text, "refresh"); btnRulesCheck.Small = true; btnRulesCheck.Margin = L.M(4, 4, 0, 0);
-            ft.Controls.Add(btnLogs); ft.Controls.Add(btnClearLogs); ft.Controls.Add(btnBackups); ft.Controls.Add(lblRules); ft.Controls.Add(btnRulesCheck);
+            btnAppUpdate = new WdlButton("@btn.appUpdate", ButtonKind.Text, "download"); btnAppUpdate.Small = true; btnAppUpdate.Margin = L.M(4, 4, 0, 0);
+            ft.Controls.Add(btnLogs); ft.Controls.Add(btnClearLogs); ft.Controls.Add(btnBackups); ft.Controls.Add(lblRules); ft.Controls.Add(btnRulesCheck); ft.Controls.Add(btnAppUpdate);
 
             root.Controls.Add(hdr, 0, 0); root.Controls.Add(body, 0, 1); root.Controls.Add(cardOptions, 0, 2);
             WdlLabel lblCredit = new WdlLabel("Designed by TaiNT13@PNC STG", TextStyle.Caption, ColorRole.OnSurfaceVariant);
@@ -1702,7 +1703,9 @@ namespace WdlUi
             lblPreset = new WdlLabel("@lbl.preset", TextStyle.BodyStrong, ColorRole.OnSurface); lblPreset.Margin = L.M(0, 10, 10, 0);
             cbPreset = new WdlDropdown(); cbPreset.Width = Theme.S(360); cbPreset.Margin = L.M(0, 2, 10, 0);
             btnPresetApply = new WdlButton("@btn.presetApply", ButtonKind.Tonal, "sliders");
-            pr.Controls.Add(lblPreset); pr.Controls.Add(cbPreset); pr.Controls.Add(btnPresetApply);
+            btnProfileSave = new WdlButton("@btn.profileSave", ButtonKind.Text, "download"); btnProfileSave.Small = true; btnProfileSave.Margin = L.M(4, 4, 0, 0);
+            btnProfileLoad = new WdlButton("@btn.profileLoad", ButtonKind.Text, "folder-open"); btnProfileLoad.Small = true; btnProfileLoad.Margin = L.M(4, 4, 0, 0);
+            pr.Controls.Add(lblPreset); pr.Controls.Add(cbPreset); pr.Controls.Add(btnPresetApply); pr.Controls.Add(btnProfileSave); pr.Controls.Add(btnProfileLoad);
             t.Controls.Add(cardApps, 0, 0); t.Controls.Add(cardTweaks, 1, 0); t.Controls.Add(pr, 0, 1); t.SetColumnSpan(pr, 2);
             return t;
         }
@@ -1837,17 +1840,21 @@ namespace WdlUi
 
     public class UndoDialog : WdlForm
     {
-        public WdlLabel lblHead, lblNote;
+        public WdlLabel lblHead, lblNote, lblSearch;
+        public TextBox tbSearch;
         public WdlList list;
         public WdlButton btnOk, btnClose, btnRstrui;
         public UndoDialog()
         {
-            FitToScreen(760, 560, 560, 400); ShowInTaskbar = false; StartPosition = FormStartPosition.CenterParent; MinimizeBox = false;
-            TableLayoutPanel t = L.Table(1, 4); t.Dock = DockStyle.Fill; t.Padding = L.M(24, 20, 24, 18);
+            FitToScreen(800, 600, 580, 430); ShowInTaskbar = false; StartPosition = FormStartPosition.CenterParent; MinimizeBox = false;
+            TableLayoutPanel t = L.Table(1, 6); t.Dock = DockStyle.Fill; t.Padding = L.M(24, 20, 24, 18);
             t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            t.RowStyles.Add(new RowStyle(SizeType.AutoSize)); t.RowStyles.Add(new RowStyle(SizeType.AutoSize)); t.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            t.RowStyles.Add(new RowStyle(SizeType.AutoSize)); t.RowStyles.Add(new RowStyle(SizeType.AutoSize)); t.RowStyles.Add(new RowStyle(SizeType.AutoSize)); t.RowStyles.Add(new RowStyle(SizeType.AutoSize)); t.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             lblHead = new WdlLabel("@dlg.undoTitle", TextStyle.Headline, ColorRole.OnSurface); lblHead.Margin = L.M(4, 0, 0, 8);
-            lblNote = new WdlLabel("@dlg.undoNote", TextStyle.Caption, ColorRole.OnSurfaceVariant); lblNote.Glyph = Glyph.Info; lblNote.Wrap = true; lblNote.Margin = L.M(4, 0, 0, 14);
+            lblNote = new WdlLabel("@dlg.undoNote", TextStyle.Caption, ColorRole.OnSurfaceVariant); lblNote.Glyph = Glyph.Info; lblNote.Wrap = true; lblNote.Margin = L.M(4, 0, 0, 8);
+            lblSearch = new WdlLabel("@dlg.search", TextStyle.Caption, ColorRole.OnSurfaceVariant); lblSearch.Margin = L.M(4, 0, 0, 4);
+            tbSearch = new TextBox(); tbSearch.Dock = DockStyle.Fill; tbSearch.BorderStyle = BorderStyle.FixedSingle; tbSearch.Font = Theme.Font(TextStyle.Body); tbSearch.Height = Theme.S(34);
+            tbSearch.BackColor = Theme.CardHigh; tbSearch.ForeColor = Theme.OnSurface; tbSearch.Margin = L.M(0, 0, 0, 10);
             WdlCard c = new WdlCard(); c.Fill = Surface.Card; c.Radius = 24; c.Dock = DockStyle.Fill; c.Padding = L.M(8); c.Margin = Padding.Empty;
             list = new WdlList(); list.CheckBoxes = false; list.Dock = DockStyle.Fill;
             c.Controls.Add(list);
@@ -1856,12 +1863,44 @@ namespace WdlUi
             btnRstrui = new WdlButton("@dlg.rstrui", ButtonKind.Text, "shield-check"); btnRstrui.Anchor = AnchorStyles.Left;
             FlowLayoutPanel r = L.Flow(false, false); r.Anchor = AnchorStyles.Right;
             btnClose = new WdlButton("@dlg.close", ButtonKind.Outlined, null); btnClose.DialogResult = DialogResult.Cancel;
-            btnOk = new WdlButton("@dlg.undoRestore", ButtonKind.Filled, "reset"); btnOk.DialogResult = DialogResult.OK; btnOk.Margin = L.M(10, 0, 0, 0);
+            btnOk = new WdlButton("@dlg.details", ButtonKind.Filled, "eye"); btnOk.DialogResult = DialogResult.OK; btnOk.Margin = L.M(10, 0, 0, 0);
             r.Controls.Add(btnClose); r.Controls.Add(btnOk);
             b.Controls.Add(btnRstrui, 0, 0); b.Controls.Add(r, 1, 0);
-            t.Controls.Add(lblHead, 0, 0); t.Controls.Add(lblNote, 0, 1); t.Controls.Add(c, 0, 2); t.Controls.Add(b, 0, 3);
+            t.Controls.Add(lblHead, 0, 0); t.Controls.Add(lblNote, 0, 1); t.Controls.Add(lblSearch, 0, 2); t.Controls.Add(tbSearch, 0, 3); t.Controls.Add(c, 0, 4);
+            t.Controls.Add(b, 0, 5);
             Controls.Add(t);
             CancelButton = btnClose;
+        }
+    }
+
+    public class BackupDetailsDialog : WdlForm
+    {
+        public WdlLabel lblHead, lblNote;
+        public WdlList list;
+        public WdlButton btnAll, btnNone, btnOk, btnClose;
+        public BackupDetailsDialog()
+        {
+            FitToScreen(820, 620, 600, 440); ShowInTaskbar = false; StartPosition = FormStartPosition.CenterParent; MinimizeBox = false;
+            TableLayoutPanel t = L.Table(1, 4); t.Dock = DockStyle.Fill; t.Padding = L.M(24, 20, 24, 18);
+            t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            t.RowStyles.Add(new RowStyle(SizeType.AutoSize)); t.RowStyles.Add(new RowStyle(SizeType.AutoSize)); t.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            lblHead = new WdlLabel("@dlg.backupDetails", TextStyle.Headline, ColorRole.OnSurface); lblHead.Margin = L.M(4, 0, 0, 8);
+            lblNote = new WdlLabel("@dlg.backupDetailsNote", TextStyle.Caption, ColorRole.OnSurfaceVariant); lblNote.Glyph = Glyph.Info; lblNote.Wrap = true; lblNote.Margin = L.M(4, 0, 0, 14);
+            WdlCard c = new WdlCard(); c.Fill = Surface.Card; c.Radius = 24; c.Dock = DockStyle.Fill; c.Padding = L.M(8); c.Margin = Padding.Empty;
+            list = new WdlList(); list.CheckBoxes = true; list.Dock = DockStyle.Fill; c.Controls.Add(list);
+            TableLayoutPanel b = L.Table(2, 1); b.Dock = DockStyle.Fill; b.AutoSize = true; b.Margin = L.M(0, 16, 0, 0);
+            b.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); b.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            FlowLayoutPanel l = L.Flow(false, false); l.Anchor = AnchorStyles.Left;
+            btnAll = new WdlButton("@dlg.selectAll", ButtonKind.Text, "check-all"); btnAll.Small = true;
+            btnNone = new WdlButton("@dlg.selectNone", ButtonKind.Text, "clear-all"); btnNone.Small = true;
+            l.Controls.Add(btnAll); l.Controls.Add(btnNone);
+            FlowLayoutPanel r = L.Flow(false, false); r.Anchor = AnchorStyles.Right;
+            btnClose = new WdlButton("@dlg.close", ButtonKind.Outlined, null); btnClose.DialogResult = DialogResult.Cancel;
+            btnOk = new WdlButton("@dlg.undoSelected", ButtonKind.Filled, "reset"); btnOk.DialogResult = DialogResult.OK; btnOk.Margin = L.M(10, 0, 0, 0);
+            r.Controls.Add(btnClose); r.Controls.Add(btnOk);
+            b.Controls.Add(l, 0, 0); b.Controls.Add(r, 1, 0);
+            t.Controls.Add(lblHead, 0, 0); t.Controls.Add(lblNote, 0, 1); t.Controls.Add(c, 0, 2); t.Controls.Add(b, 0, 3);
+            Controls.Add(t); CancelButton = btnClose;
         }
     }
 
