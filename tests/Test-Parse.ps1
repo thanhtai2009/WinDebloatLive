@@ -40,7 +40,9 @@ foreach ($f in $textFiles) {
         $n++
         if ($line -match '(?i)tainT13|PNC\s*STG|designed by|thanhtai') {
             # the only allowed occurrence: the GitHub repository the shared rule data is downloaded from
-            if ($f.Name -eq 'Rules.ps1' -and $line -match '^\$script:WDL\.RulesRepo = ') { continue }
+            if ($f.Name -eq 'Rules.ps1' -and $line -match '^\$script:WDL\.(RulesRepo|AppRepo) = ') { continue }
+            # the author credit shown once in the window footer
+            if ($f.Name -eq 'WdlUi.cs' -and $line -match '^\s*WdlLabel lblCredit = new WdlLabel\("Designed by ') { continue }
             if ($f.Name -eq 'Test-Parse.ps1') { continue }
             $hits += "$($f.Name):$n"
         }
@@ -78,7 +80,7 @@ foreach ($f in @('Common', 'Rules', 'Plan', 'System', 'Engine', 'Gui')) { . (Joi
 Set-WdlLanguage 'vi'
 Assert ((T 'btn.apply') -eq 'Áp dụng' -and (T 'grp.apps' 5) -eq 'Ứng dụng sẽ gỡ (tìm thấy 5 trên máy)') 'T: Vietnamese text with a placeholder'
 Set-WdlLanguage 'km'
-Assert ((T 'btn.preview') -eq 'Preview' -and (T 'btn.cancel') -ne 'Cancel') 'T: Khmer falls back to English for new keys, keeps shared translations'
+Assert ((T 'btn.preview') -ne 'Preview' -and (T 'btn.cancel') -ne 'Cancel' -and (T 'btn.preview') -ne 'btn.preview') 'T: Khmer uses its own complete translation'
 Assert ((T 'no.such.key') -eq 'no.such.key') 'T: unknown key shows the key'
 Set-WdlLanguage 'xx'
 Assert ($script:UiLang -eq 'vi') 'unknown language code falls back to Vietnamese'

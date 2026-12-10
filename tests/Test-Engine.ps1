@@ -70,6 +70,7 @@ $plan = New-WdlPlan -AppRows $s.AppRows -TweakRows $s.TweakRows -AppIds (@($agg.
 $cdm = @($plan.Registry | Where-Object { $_.Name -eq 'SubscribedContentEnabled' })
 Assert ($cdm.Count -eq 2 -and @($cdm | Where-Object { $_.Path -eq "$sid\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager" }).Count -eq 1 -and @($cdm | Where-Object { $_.Scope -eq 'DefaultUser' }).Count -eq 1) 'NTUSER -> signed-in user (HKU\SID) + Default profile'
 Assert (@($plan.Registry | Where-Object { $_.Path -like 'SOFTWARE\Policies\Microsoft\Windows\CloudContent' -and $_.Root -eq 'HKLM' }).Count -ge 1) 'SOFTWARE -> HKLM\SOFTWARE'
+Assert (@($plan.Registry).Count -gt 0 -and @($plan.Registry | Where-Object { $_.Kind -ne 'RegDeleteKey' -and -not $_.Name }).Count -eq 0) 'every registry value change carries the rule value name (never the (Default) value)'
 Assert (@($plan.Registry | Where-Object { $_.Kind -eq 'RegDeleteKey' -and $_.Path -like 'SOFTWARE\Microsoft\WindowsUpdate\Orchestrator\UScheduler_Oobe\*' }).Count -eq 3) 'deleteKey mapped'
 Assert (@($plan.Special | Where-Object { $_.Kind -eq 'ReservedStorage' }).Count -eq 1 -and @($plan.Registry | Where-Object { $_.Name -eq 'ShippedWithReserves' }).Count -eq 0) 'ReservedStorageOff -> online API instead of the image value'
 Assert (@($plan.Skipped | Where-Object { $_.What -like '*BypassNRO*' }).Count -eq 1) 'offline-only tweak reported as skipped'

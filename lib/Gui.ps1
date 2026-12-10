@@ -206,14 +206,15 @@ function Start-WdlAppUpdateCheck {
         $rs = [runspacefactory]::CreateRunspace(); $rs.Open()
         $ps = [powershell]::Create(); $ps.Runspace = $rs
         [void]$ps.AddScript(@'
+param([string]$repo)
 try {
     try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072 } catch { $null = $_ }
-    $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/thanhtai2009/WinDebloatLive/releases/latest' -Headers @{ 'User-Agent' = 'WinDebloatLive' } -TimeoutSec 12 -ErrorAction Stop
+    $release = Invoke-RestMethod -Uri ('https://api.github.com/repos/' + $repo + '/releases/latest') -Headers @{ 'User-Agent' = 'WinDebloatLive' } -TimeoutSec 12 -ErrorAction Stop
     $tag = [string]$release.tag_name
     if ($tag -notmatch '^v?(\d{1,9}\.\d{1,9}\.\d{1,9})$') { throw 'GitHub returned an invalid release version.' }
     @{ Status = 'OK'; Version = $matches[1]; Tag = $tag }
 } catch { @{ Status = 'Failed'; Error = $_.Exception.Message } }
-'@)
+'@).AddArgument([string]$script:WDL.AppRepo)
         $script:AppUpdateJob = @{ PS = $ps; RS = $rs; Handle = $ps.BeginInvoke(); Clock = [Diagnostics.Stopwatch]::StartNew() }
         $script:ui.btnAppUpdate.Enabled = $false
         $script:ui.lblStatus.Text = T 'status.appUpdateChecking'
@@ -257,7 +258,7 @@ function Invoke-WdlAppUpdateTick {
     if ((Show-WdlMsg (T 'appUpdate.available' $script:WDL.Version ([string]$r.Version)) 'Question' 'YesNo') -eq 'Yes') {
         # Only a strictly validated tag is inserted into this fixed GitHub release URL.
         $tag = [string]$r.Tag
-        if ($tag -match '^v?\d{1,9}\.\d{1,9}\.\d{1,9}$') { Start-Process -FilePath ('https://github.com/thanhtai2009/WinDebloatLive/releases/tag/{0}' -f $tag) }
+        if ($tag -match '^v?\d{1,9}\.\d{1,9}\.\d{1,9}$') { Start-Process -FilePath ('https://github.com/{0}/releases/tag/{1}' -f $script:WDL.AppRepo, $tag) }
     }
 }
 

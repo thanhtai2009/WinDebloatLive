@@ -103,7 +103,8 @@ Assert ((Get-WdlRulesResultKey $r) -eq 'rules.resOffline') 'manual check: unreac
 Assert ((Get-WdlActiveRules).Source -eq 'bundled') 'offline: bundled rules stay active'
 
 # ---------------- local server ----------------
-$py = Get-Command python3, python -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+# Skip the Microsoft Store alias stubs (WindowsApps), which exist without a real Python installed
+$py = Get-Command python3, python, py -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -notmatch '\\WindowsApps\\' } | Select-Object -First 1
 if (-not $py) { Write-Host 'SKIP server tests (python not found)' }
 else {
     $psi = New-Object Diagnostics.ProcessStartInfo $py.Source, ('"{0}" "{1}"' -f (Join-Path $root 'tests/tools/rules_server.py'), $srv)

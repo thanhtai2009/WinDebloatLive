@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+## 1.4.1 — 2026-12-10
+
+### Fixed
+- Registry tweaks wrote to the key's (Default) value instead of the named value, so most tweaks had no effect although the run reported success. The value name now comes from the rule again.
+- The application release check reads its GitHub repository from one setting.
+- Tests: Khmer translation check updated for the complete translation; Python Store aliases no longer count as an installed Python; new test that every registry change has a value name.
+
+### Added
+- GitHub Actions workflow that runs all tests on Windows.
+
 ## 1.4.0 — 2026-12-07
 
 ### Added

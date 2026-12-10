@@ -234,6 +234,7 @@ function Get-WdlConfig {
    sha256 covers the file without UTF-8 BOM and with LF line endings (same value for CRLF and LF checkouts).
    Downloaded sets live in <tool>\rules\r-<version>-<hash>; current.txt names the active one, previous.txt the backup. #>
 $script:WDL.RulesRepo = 'thanhtai2009/WinDebloatTool'   # GitHub repository that publishes the shared rule data
+$script:WDL.AppRepo = 'thanhtai2009/WinDebloatLive'   # GitHub repository that publishes application releases
 $script:WDL.RulesBaseUrl = 'https://raw.githubusercontent.com/' + $script:WDL.RulesRepo + '/main/data/'
 $script:WDL.RulesTimeoutMs = 10000
 $script:WDL.RulesStore = $null      # override of the download store (tests)
